@@ -27,26 +27,29 @@ use windows::{
 		System::{LibraryLoader::GetModuleHandleW, SystemServices::MK_LBUTTON, Threading::GetCurrentThreadId},
 		UI::{
 			Controls::{
-				EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_GETRECT, EM_GETSEL, EM_LINEINDEX, EM_REPLACESEL,
-				EM_SCROLLCARET, EM_SETLIMITTEXT, EM_SETSEL,
+				COMBOBOXINFO, EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_GETRECT, EM_GETSEL, EM_LINEINDEX,
+				EM_REPLACESEL, EM_SCROLLCARET, EM_SETLIMITTEXT, EM_SETSEL, GetComboBoxInfo,
 			},
 			Input::KeyboardAndMouse::{
 				EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DELETE,
-				VK_DOWN, VK_LEFT, VK_MENU, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB,
+				VK_DOWN, VK_ESCAPE, VK_F4, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB,
+				VK_UP,
 			},
 			Shell::{DefSubclassProc, SetWindowSubclass},
 			WindowsAndMessaging::{
+				CB_GETCURSEL, CB_GETDROPPEDSTATE, CB_GETLBTEXT, CB_GETLBTEXTLEN, CB_SETCURSEL, CB_SHOWDROPDOWN,
 				CS_GLOBALCLASS, CallWindowProcW, CreateCaret, CreateWindowExW, DLGC_WANTALLKEYS, DLGC_WANTTAB,
-				ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GA_ROOT, GUITHREADINFO, GetAncestor,
-				GetCaretPos, GetClassInfoExW, GetClientRect, GetGUIThreadInfo, GetNextDlgTabItem, GetWindowTextLengthW,
-				GetWindowTextW, HWND_MESSAGE, IsDialogMessageW, MSG, MoveWindow, NONCLIENTMETRICSW, PostMessageW,
-				RegisterClassExW, SPI_GETNONCLIENTMETRICS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
-				SetCaretPos, SetWindowTextW, ShowCaret, SystemParametersInfoW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-				WM_CHAR, WM_CLEAR, WM_COMMAND, WM_CUT, WM_ENABLE, WM_ENTERMENULOOP, WM_EXITMENULOOP, WM_GETDLGCODE,
-				WM_GETOBJECT, WM_HSCROLL, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
-				WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-				WM_NCDESTROY, WM_PAINT, WM_PASTE, WM_SETFOCUS, WM_SETFONT, WM_SETTEXT, WM_SIZE, WM_SYSCHAR, WM_UNDO,
-				WM_VSCROLL, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+				ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GA_ROOT, GUITHREADINFO, GWL_STYLE,
+				GetAncestor, GetCaretPos, GetClassInfoExW, GetClientRect, GetGUIThreadInfo, GetNextDlgTabItem,
+				GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, HWND_MESSAGE, IsDialogMessageW, LBN_SELCHANGE,
+				MSG, MoveWindow, NONCLIENTMETRICSW, PostMessageW, RegisterClassExW, SPI_GETNONCLIENTMETRICS,
+				SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetCaretPos, SetWindowLongPtrW, SetWindowTextW,
+				ShowCaret, SystemParametersInfoW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CHAR, WM_CLEAR, WM_COMMAND,
+				WM_CUT, WM_ENABLE, WM_ENTERMENULOOP, WM_EXITMENULOOP, WM_GETDLGCODE, WM_GETFONT, WM_GETOBJECT,
+				WM_HSCROLL, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+				WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+				WM_PASTE, WM_SETFOCUS, WM_SETFONT, WM_SETTEXT, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_UNDO, WM_VSCROLL,
+				WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 			},
 		},
 	},
@@ -86,11 +89,15 @@ struct State {
 	adapter: Adapter,
 	requests: Requests,
 	label: String,
-	/// The font made for the box, to be deleted with it.
+	/// The font made for the box, to be deleted with it. None in a combo box, which has its own.
 	font: HFONT,
 	multiline: bool,
 	/// Whether the caret stops at every code point.
 	code_points: bool,
+	/// The combo box that this is the text field of.
+	combo: Option<HWND>,
+	/// Set while the text becomes that of an item in the combo box.
+	choosing: bool,
 	/// What the app does when the text changes.
 	changed: Option<Rc<dyn Fn()>>,
 	/// What it does on Enter, and whether that was all the key was for.
@@ -176,20 +183,47 @@ pub struct Control(HWND);
 impl Control {
 	/// Creates the box filling `host`, which passes its focus and size on to it.
 	pub fn new(host: *mut c_void, label: &str, multiline: bool) -> Self {
-		native_proc();
-		let host = HWND(host);
 		let kind = if multiline {
 			WS_VSCROLL | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32)
 		} else {
 			WINDOW_STYLE(ES_AUTOHSCROLL as u32)
 		};
-		let style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | kind;
+		let (host, font) = (HWND(host), message_font());
+		let new = Self::create(host, label, multiline, (WS_TABSTOP | kind, WS_EX_CLIENTEDGE), font);
+		with_state(new.0, |s| s.font = font);
+		let _ = unsafe { SetWindowSubclass(host, Some(host_proc), 1, new.0.0 as usize) };
+		new
+	}
+
+	/// Creates the box as the text field of a combo box that has none.
+	pub fn in_combo_box(combo: *mut c_void) -> Self {
+		let combo = HWND(combo);
+		let font = HFONT(send(combo, WM_GETFONT, 0, 0) as *mut c_void);
+		let style = (WINDOW_STYLE(ES_AUTOHSCROLL as u32), WINDOW_EX_STYLE::default());
+		let new = Self::create(combo, "", false, style, font);
+		with_state(new.0, |s| s.combo = Some(combo));
+		unsafe {
+			// Otherwise the combo box draws the chosen item over the text.
+			SetWindowLongPtrW(combo, GWL_STYLE, GetWindowLongPtrW(combo, GWL_STYLE) | WS_CLIPCHILDREN.0 as isize);
+			let _ = SetWindowSubclass(combo, Some(combo_proc), 1, new.0.0 as usize);
+		}
+		fit(combo, new.0);
+		new
+	}
+
+	fn create(
+		host: HWND,
+		label: &str,
+		multiline: bool,
+		(style, edge): (WINDOW_STYLE, WINDOW_EX_STYLE),
+		font: HFONT,
+	) -> Self {
+		native_proc();
+		let style = WS_CHILD | WS_VISIBLE | style;
 		unsafe {
 			let module = GetModuleHandleW(None).expect("the program has a module").into();
-			let hwnd =
-				CreateWindowExW(WS_EX_CLIENTEDGE, CLASS, None, style, 0, 0, 0, 0, Some(host), None, Some(module), None)
-					.expect("creating the text box failed");
-			let font = message_font();
+			let hwnd = CreateWindowExW(edge, CLASS, None, style, 0, 0, 0, 0, Some(host), None, Some(module), None)
+				.expect("creating the text box failed");
 			send(hwnd, WM_SETFONT, font.0 as usize, 0);
 			// Otherwise it stops at 30,000 characters.
 			send(hwnd, EM_SETLIMITTEXT, 0, 0);
@@ -199,9 +233,11 @@ impl Control {
 				adapter: Adapter::new(hwnd, false, actions),
 				requests,
 				label: label.to_string(),
-				font,
+				font: HFONT::default(),
 				multiline,
 				code_points: false,
+				combo: None,
+				choosing: false,
 				changed: None,
 				enter: None,
 				quiet: false,
@@ -214,7 +250,6 @@ impl Control {
 			};
 			STATES.with(|s| s.borrow_mut().insert(hwnd.0 as isize, state));
 			refresh(hwnd, false);
-			let _ = SetWindowSubclass(host, Some(host_proc), 1, hwnd.0 as usize);
 			Self(hwnd)
 		}
 	}
@@ -321,6 +356,85 @@ unsafe extern "system" fn host_proc(host: HWND, msg: u32, w: WPARAM, l: LPARAM, 
 	result
 }
 
+unsafe extern "system" fn combo_proc(combo: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, edit: usize) -> LRESULT {
+	let edit = HWND(edit as *mut c_void);
+	// From the list. The text is right by the time the app hears of it.
+	if msg == WM_COMMAND && (w.0 >> 16) as u32 == LBN_SELCHANGE && l.0 != edit.0 as isize {
+		choose(combo, edit);
+	}
+	let result = unsafe { DefSubclassProc(combo, msg, w, l) };
+	match msg {
+		WM_SETFOCUS => {
+			let _ = unsafe { SetFocus(Some(edit)) };
+		}
+		WM_SIZE => fit(combo, edit),
+		WM_SETFONT => {
+			send(edit, WM_SETFONT, w.0, l.0);
+			fit(combo, edit);
+		}
+		WM_ENABLE => {
+			let _ = unsafe { EnableWindow(edit, w.0 != 0) };
+		}
+		CB_SETCURSEL if result.0 >= 0 => choose(combo, edit),
+		_ => {}
+	}
+	result
+}
+
+/// Puts the box where a combo box shows its text.
+fn fit(combo: HWND, edit: HWND) {
+	let mut info = COMBOBOXINFO { cbSize: size_of::<COMBOBOXINFO>() as u32, ..Default::default() };
+	unsafe {
+		if GetComboBoxInfo(combo, &raw mut info).is_ok() {
+			let RECT { left, top, right, bottom } = info.rcItem;
+			let _ = MoveWindow(edit, left, top, right - left, bottom - top, true);
+		}
+	}
+}
+
+/// Makes the chosen item the text, all selected, as a combo box does with a text field of its own.
+fn choose(combo: HWND, edit: HWND) {
+	let item = send(combo, CB_GETCURSEL, 0, 0);
+	let length = send(combo, CB_GETLBTEXTLEN, item as usize, 0);
+	if item < 0 || length < 0 {
+		return;
+	}
+	let mut text = vec![0u16; length as usize + 1];
+	send(combo, CB_GETLBTEXT, item as usize, text.as_mut_ptr() as isize);
+	with_state(edit, |s| s.choosing = true);
+	with_caret_away(edit, || {
+		native(edit, WM_SETTEXT, 0, text.as_ptr() as isize);
+		native(edit, EM_SETSEL, 0, -1);
+		refresh(edit, false);
+	});
+	with_state(edit, |s| s.choosing = false);
+}
+
+/// Gives the combo box around this box the keys for its list, and closes the list when the focus
+/// leaves. Returns the answer to a key that it was given.
+fn serve_combo(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+	let combo = with_state(hwnd, |s| s.combo).flatten()?;
+	let key = VIRTUAL_KEY(w.0 as u16);
+	let wanted = match msg {
+		WM_KEYDOWN => match key {
+			VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_F4 => true,
+			VK_RETURN | VK_ESCAPE => send(combo, CB_GETDROPPEDSTATE, 0, 0) != 0,
+			_ => false,
+		},
+		WM_SYSKEYDOWN => matches!(key, VK_UP | VK_DOWN),
+		WM_KILLFOCUS if w.0 != combo.0 as usize => {
+			send(combo, CB_SHOWDROPDOWN, 0, 0);
+			false
+		}
+		_ => false,
+	};
+	if !wanted {
+		return None;
+	}
+	with_state(hwnd, |s| s.drop_enter = key == VK_RETURN);
+	Some(LRESULT(send(combo, msg, w.0, l.0)))
+}
+
 /// Tells screen readers whether the box has the focus.
 fn update_focus(hwnd: HWND, focused: bool) {
 	let events = with_state(hwnd, |s| s.adapter.update_window_focus_state(focused)).flatten();
@@ -339,8 +453,12 @@ fn enter_used(hwnd: HWND) -> bool {
 	!held && enter.flatten().is_some_and(|enter| enter())
 }
 
+#[allow(clippy::too_many_lines, reason = "there are many messages")]
 unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 	let native = || LRESULT(native(hwnd, msg, w.0, l.0));
+	if let Some(result) = serve_combo(hwnd, msg, w, l) {
+		return result;
+	}
 	match msg {
 		WM_GETOBJECT => {
 			let answer = with_state(hwnd, |s| {
@@ -731,6 +849,11 @@ fn refresh(hwnd: HWND, again: bool) {
 	}
 	if let Some(events) = events {
 		events.raise();
+	}
+	// Text from elsewhere is no item in the list.
+	let combo = with_state(hwnd, |s| s.combo.filter(|_| text_changed && !s.choosing)).flatten();
+	if let Some(combo) = combo.filter(|combo| send(*combo, CB_GETCURSEL, 0, 0) >= 0) {
+		send(combo, CB_SETCURSEL, usize::MAX, 0);
 	}
 	if let Some(changed) = changed {
 		changed();
