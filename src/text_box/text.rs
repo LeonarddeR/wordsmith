@@ -22,6 +22,7 @@ const ROOT: NodeId = NodeId(0);
 const MAX_RUN: usize = 256;
 
 /// Something wrong with a stretch of text, in UTF-16 units.
+#[cfg_attr(not(feature = "spelling"), allow(dead_code, reason = "only the spell checker finds any"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mistake {
 	pub range: Range<usize>,
@@ -62,7 +63,8 @@ fn is_space(character: &str) -> bool {
 	character.chars().all(char::is_whitespace)
 }
 
-pub fn build_runs(text: &[u16], lines: &[usize], mistakes: &[Mistake]) -> Vec<Run> {
+/// With `code_points`, every code point is a character of its own, except in a line break.
+pub fn build_runs(text: &[u16], lines: &[usize], mistakes: &[Mistake], code_points: bool) -> Vec<Run> {
 	let mistake_at = |at: usize| mistakes.iter().position(|m| m.range.contains(&at));
 	let fault = |i: usize| if mistakes[i].repeated { Fault::Repeated } else { Fault::Misspelled };
 	let mut runs: Vec<Run> = Vec::new();
@@ -85,8 +87,9 @@ pub fn build_runs(text: &[u16], lines: &[usize], mistakes: &[Mistake]) -> Vec<Ru
 		let mut mistake = mistake_at(at);
 		let mut run = new_run(segment, at, mistake);
 		for cluster in line_text.graphemes(true) {
+			let apart = code_points && !cluster.ends_with('\n');
 			// AccessKit stores character lengths as `u8`.
-			let pieces = if cluster.len() > usize::from(u8::MAX) {
+			let pieces = if apart || cluster.len() > usize::from(u8::MAX) {
 				cluster.split_inclusive(|_: char| true).collect()
 			} else {
 				vec![cluster]
@@ -111,6 +114,24 @@ pub fn build_runs(text: &[u16], lines: &[usize], mistakes: &[Mistake]) -> Vec<Ru
 		runs.push(run);
 	}
 	runs
+}
+
+/// Where the code point that ends at an offset starts. A line break counts as one.
+pub const fn step_back(text: &[u16], at: usize) -> usize {
+	match text.split_at(at).0 {
+		[] => 0,
+		[.., 0x0D, 0x0A] | [.., 0xD800..=0xDBFF, 0xDC00..=0xDFFF] => at - 2,
+		_ => at - 1,
+	}
+}
+
+/// Where the code point that starts at an offset ends. A line break counts as one.
+pub const fn step_forward(text: &[u16], at: usize) -> usize {
+	match text.split_at(at).1 {
+		[] => at,
+		[0x0D, 0x0A, ..] | [0xD800..=0xDBFF, 0xDC00..=0xDFFF, ..] => at + 2,
+		_ => at + 1,
+	}
 }
 
 /// Finds the run and character for an offset into the text.
@@ -267,7 +288,7 @@ mod tests {
 	#[test]
 	fn runs_break_at_mistakes_and_lines() {
 		let text = units("a wrod.\r\nb");
-		let runs = build_runs(&text, &[0, 9], &[wrong(2..6)]);
+		let runs = build_runs(&text, &[0, 9], &[wrong(2..6)], false);
 		let shape: Vec<_> = runs.iter().map(|r| (r.text.as_str(), r.fault.is_some())).collect();
 		assert_eq!(shape, [("a ", false), ("wrod", true), (".\r\n", false), ("b", false)]);
 	}
@@ -275,23 +296,42 @@ mod tests {
 	#[test]
 	fn offsets_survive_a_round_trip() {
 		let text = units("hi 😀 wrod\r\n");
-		let runs = build_runs(&text, &[0, text.len()], &[wrong(6..10)]);
+		let runs = build_runs(&text, &[0, text.len()], &[wrong(6..10)], false);
 		for at in [0, 1, 2, 3, 5, 6, 9, 10, 12] {
 			assert_eq!(offset_of(&runs, &locate(&runs, at)), Some(at), "offset {at}");
 		}
 	}
 
 	#[test]
+	fn marks_are_characters_when_asked() {
+		// Bet with a dagesh and a patah, then a line break.
+		let text = units("\u{5D1}\u{5BC}\u{5B7}\r\n");
+		let count = |code_points| build_runs(&text, &[0, 5], &[], code_points)[0].characters.len();
+		assert_eq!(count(false), 2);
+		assert_eq!(count(true), 4);
+	}
+
+	#[test]
+	fn steps_keep_pairs_and_line_breaks_whole() {
+		let text = units("\u{5D1}\u{5BC}😀\r\na");
+		for pair in [0, 1, 2, 4, 6, 7].windows(2) {
+			assert_eq!(step_forward(&text, pair[0]), pair[1]);
+			assert_eq!(step_back(&text, pair[1]), pair[0]);
+		}
+		assert_eq!((step_back(&text, 0), step_forward(&text, 7)), (0, 7));
+	}
+
+	#[test]
 	fn a_repeated_word_is_no_misspelling() {
 		let mistake = Mistake { range: 4..7, repeated: true, replacement: None };
-		let runs = build_runs(&units("the the"), &[0], &[mistake]);
+		let runs = build_runs(&units("the the"), &[0], &[mistake], false);
 		assert_eq!(runs.iter().map(|r| r.fault).collect::<Vec<_>>(), [None, Some(Fault::Repeated)]);
 	}
 
 	#[test]
 	fn long_lines_are_split() {
 		let text = units(&"word ".repeat(200));
-		let runs = build_runs(&text, &[0], &[]);
+		let runs = build_runs(&text, &[0], &[], false);
 		assert!(runs.iter().all(|r| r.characters.len() <= MAX_RUN));
 		assert_eq!(runs.iter().map(|r| r.characters.len()).sum::<usize>(), 1000);
 	}
@@ -324,7 +364,7 @@ mod tests {
 			stops.push(at);
 		}
 		let text = units(text);
-		let runs = build_runs(&text, &read_lines(hwnd, text.len()), &[]);
+		let runs = build_runs(&text, &read_lines(hwnd, text.len()), &[], false);
 		unsafe { DestroyWindow(hwnd) }.unwrap();
 		let ours: Vec<usize> =
 			runs.iter().flat_map(|r| r.word_starts.iter().map(|&w| r.characters[usize::from(w)].start)).collect();

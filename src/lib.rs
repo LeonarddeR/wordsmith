@@ -4,12 +4,14 @@
 //!   such as "@" for people or "#" for hashtags, spoken without focus leaving the text box.
 //! - `spelling` (Windows, behind the feature of that name): a text box that marks misspelled words
 //!   where screen readers announce them, and offers suggestions in its menu.
+//! - `text_box` (Windows, behind the `code-points` feature): a text box where the caret stops at
+//!   every code point, so that vowel points and other marks can be read and corrected one by one.
 
 #[cfg(feature = "completion")]
 pub mod completion;
 #[cfg(all(windows, feature = "spelling"))]
 pub mod spelling;
-#[cfg(all(windows, feature = "spelling"))]
+#[cfg(all(windows, any(feature = "code-points", feature = "spelling")))]
 pub mod text_box;
-#[cfg(any(feature = "completion", all(windows, feature = "spelling")))]
+#[cfg(any(feature = "completion", all(windows, any(feature = "code-points", feature = "spelling"))))]
 mod text_pos;
