@@ -58,6 +58,8 @@ fn main() {
 		let word = TextBox::single_line(&panel, "Hebrew word");
 		word.set_value(POINTED);
 		word.set_code_points(true);
+		// The letter bet for a b, as on a Hebrew keyboard that goes by sound.
+		word.on_char(|typed| (typed == 'b').then(|| "\u{5D1}".into()));
 		let close = Button::builder(&panel).with_label("Close").build();
 		sizer.add(&plain_label, 0, SizerFlag::All, 8);
 		sizer.add(&plain, 1, SizerFlag::Expand | SizerFlag::All, 8);
