@@ -28,8 +28,8 @@ use windows::{
 			Accessibility::*,
 			Controls::{EM_GETSEL, EM_POSFROMCHAR, EM_SETSEL},
 			Input::KeyboardAndMouse::{
-				SetKeyboardState, VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_F10, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT,
-				VK_SHIFT, VK_TAB, VK_UP,
+				SetKeyboardState, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F10, VK_HOME, VK_LEFT, VK_RETURN,
+				VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
 			},
 			WindowsAndMessaging::*,
 		},
@@ -440,8 +440,117 @@ fn run() -> Result<bool> {
 			check("a key nothing has", focused(thread) == edit, String::new());
 		}
 
+		// The box that is read by code point, by way of its label's Alt+H.
+		PostMessageW(Some(edit), WM_SYSCHAR, WPARAM(usize::from(b'h')), LPARAM(1 << 29))?;
+		sleep(Duration::from_millis(200));
+		let field = focused(thread);
+		let pattern: IUIAutomationTextPattern = uia.ElementFromHandle(field)?.GetCurrentPatternAs(UIA_TextPatternId)?;
+		let word = || Ok::<_, windows::core::Error>(pattern.DocumentRange()?.GetText(-1)?.to_string());
+		let selected =
+			|| Ok::<_, windows::core::Error>(pattern.GetSelection()?.GetElement(0)?.GetText(-1)?.to_string());
+		let pointed = word()?;
+		let set = |target: HWND, text: &str| {
+			SendMessageW(target, WM_SETTEXT, None, Some(LPARAM(HSTRING::from(text).as_ptr() as isize)));
+		};
+		let press = |target: HWND, vk: u16, shift: bool| {
+			let mut keys = [0u8; 256];
+			keys[usize::from(VK_SHIFT.0)] = if shift { 0x80 } else { 0 };
+			SetKeyboardState(&keys).unwrap();
+			PostMessageW(Some(target), WM_KEYDOWN, WPARAM(vk.into()), LPARAM(1)).unwrap();
+			PostMessageW(Some(target), WM_KEYUP, WPARAM(vk.into()), LPARAM(0xC000_0001)).unwrap();
+			sleep(Duration::from_millis(40));
+			SetKeyboardState(&[0; 256]).unwrap();
+		};
+		press(field, VK_HOME.0, false);
+		for (what, vk) in [("Right", VK_RIGHT.0), ("Left", VK_LEFT.0)] {
+			let mut stops = vec![(native_caret(field), caret_unit(&pattern, TextUnit_Character)?)];
+			for _ in 1..6 {
+				press(field, vk, false);
+				stops.push((native_caret(field), caret_unit(&pattern, TextUnit_Character)?));
+			}
+			let mut expected: Vec<_> = pointed.chars().map(String::from).enumerate().collect();
+			if vk == VK_LEFT.0 {
+				expected.reverse();
+			}
+			check(&format!("{what} stops at every code point"), stops == expected, format!("{stops:?}"));
+		}
+		press(field, VK_RIGHT.0, true);
+		press(field, VK_RIGHT.0, true);
+		let both = selected()?;
+		press(field, VK_LEFT.0, true);
+		let one = selected()?;
+		check(
+			"Shift selects by code point",
+			both == "\u{5D1}\u{5BC}" && one == "\u{5D1}",
+			format!("{both:?}, {one:?}"),
+		);
+
+		// Back from the end, where the selection's start is what moves.
+		let drawn = || {
+			let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+			GetGUIThreadInfo(thread, &mut info).map(|()| info.rcCaret.left)
+		};
+		let mut places = Vec::new();
+		for shift in [false, true] {
+			press(field, VK_END.0, false);
+			press(field, VK_LEFT.0, shift);
+			press(field, VK_LEFT.0, shift);
+			places.push(drawn()?);
+		}
+		check("caret drawn where the selection moves", places[0] == places[1], format!("{places:?}"));
+		let two = selected()?;
+		press(field, VK_HOME.0, true);
+		let all = selected()?;
+		check("Shift keeps the end that moves", two == "\u{5B4}\u{5EA}" && all == pointed, format!("{two:?}, {all:?}"));
+
+		press(field, VK_HOME.0, false);
+		press(field, VK_RIGHT.0, false);
+		press(field, VK_DELETE.0, false);
+		let deleted = word()?;
+		SendMessageW(field, WM_UNDO, None, None);
+		let undone = word()?;
+		let right = deleted == "\u{5D1}\u{5B7}\u{5D9}\u{5B4}\u{5EA}" && undone == pointed;
+		check("Delete removes one code point", right, format!("{deleted:?}, undone {undone:?}"));
+
+		let hook = SetWinEventHook(
+			EVENT_OBJECT_SHOW,
+			EVENT_OBJECT_LOCATIONCHANGE,
+			None,
+			Some(on_win_event),
+			app.0.id(),
+			0,
+			WINEVENT_OUTOFCONTEXT,
+		);
+		press(field, VK_HOME.0, false);
+		for (what, vk, times) in [("Right", VK_RIGHT.0, 5), ("Left", VK_LEFT.0, 5), ("Delete", VK_DELETE.0, 3)] {
+			let (stale, silent, events) = stale_reads(&pattern, field, vk, times)?;
+			let detail = format!("{stale} of {times} out of date, {silent} without an event, last events {events:x?}");
+			check(&format!("code point reads on caret events, {what}"), stale == 0 && silent == 0, detail);
+		}
+		let _ = UnhookWinEvent(hook);
+
+		// In plain letters, everything must go as in the box for one line, which has the native ways.
+		let mut moves = [Vec::new(), Vec::new()];
+		for (target, moves) in [line, field].into_iter().zip(&mut moves) {
+			SendMessageW(GetParent(target)?, WM_SETFOCUS, None, None);
+			for (vk, shift) in
+				[(VK_LEFT, false), (VK_LEFT, true), (VK_RIGHT, false), (VK_RIGHT, true), (VK_DELETE, false)]
+			{
+				for (from, to) in [(1, 3), (0, 0), (4, 4)] {
+					set(target, "abcd");
+					SendMessageW(target, EM_SETSEL, Some(WPARAM(from)), Some(LPARAM(to)));
+					press(target, vk.0, shift);
+					let ends = SendMessageW(target, EM_GETSEL, None, None).0;
+					let length = SendMessageW(target, WM_GETTEXTLENGTH, None, None).0;
+					moves.push((ends & 0xFFFF, ends >> 16, length));
+				}
+			}
+		}
+		check("plain letters as in the native control", moves[0] == moves[1], format!("{moves:?}"));
+		SendMessageW(GetParent(edit)?, WM_SETFOCUS, None, None);
+
 		let mut visited = Vec::new();
-		for _ in 0..4 {
+		for _ in 0..5 {
 			let from = focused(thread);
 			SetKeyboardState(&[0; 256])?;
 			PostMessageW(Some(from), WM_KEYDOWN, WPARAM(VK_TAB.0.into()), LPARAM(1)).unwrap();
@@ -450,7 +559,11 @@ fn run() -> Result<bool> {
 			let n = GetClassNameW(focused(thread), &mut class) as usize;
 			visited.push(String::from_utf16_lossy(&class[..n]));
 		}
-		check("Tab cycle", visited == ["WordsmithEdit", "Button", "Edit", "WordsmithEdit"], format!("{visited:?}"));
+		check(
+			"Tab cycle",
+			visited == ["WordsmithEdit", "WordsmithEdit", "Button", "Edit", "WordsmithEdit"],
+			format!("{visited:?}"),
+		);
 		let now = SendMessageW(edit, WM_GETTEXTLENGTH, None, None).0 as usize;
 		check("Tab typed nothing", now == text()?.encode_utf16().count(), format!("{now}"));
 	}

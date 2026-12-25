@@ -12,7 +12,8 @@ edition = "2024"
 [features]
 default = ["completion"]
 completion = []
-# Windows only; on other systems it adds nothing.
+# Windows only, both; on other systems they add nothing.
+code-points = ["dep:accesskit", "dep:accesskit_windows", "dep:unicode-segmentation", "dep:windows"]
 spelling = ["dep:accesskit", "dep:accesskit_windows", "dep:unicode-segmentation", "dep:windows"]
 
 [dependencies]

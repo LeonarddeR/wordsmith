@@ -1,4 +1,5 @@
-//! An ordinary text box, one that checks spelling and completes @mentions and #hashtags, and a button to test Tab with.
+//! An ordinary text box, one that checks spelling and completes @mentions and #hashtags, one that is read by code
+//! point, and a button to test Tab with.
 
 use std::rc::Rc;
 
@@ -6,7 +7,7 @@ use live_region::Priority;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetKeyboardState;
 use wordsmith::{
 	completion::{Completer, Detail, Speech, Suggestion, Trigger},
-	spelling::TextBox,
+	spelling::{Settings, TextBox, configure, is_link_or_tag},
 };
 use wxdragon::{event::KeyboardEvent, prelude::*};
 
@@ -30,9 +31,13 @@ const HASHTAG: Trigger = Trigger {
 
 const SAMPLE: &str = "This sentense has two mistaks.\nThis line is fine.\nThe last line is wrogn, too.";
 
+/// The Hebrew word for house: bet, dagesh, patah, yod, hiriq, tav.
+const POINTED: &str = "\u{5D1}\u{5BC}\u{5B7}\u{5D9}\u{5B4}\u{5EA}";
+
 fn main() {
 	let _ = wxdragon::main(|_| {
-		let frame = Frame::builder().with_title("Spelling example").with_size(Size::new(520, 420)).build();
+		configure(Settings { skip: |token| is_link_or_tag(token) || !token.is_ascii(), ..Settings::default() });
+		let frame = Frame::builder().with_title("Spelling example").with_size(Size::new(520, 480)).build();
 		let panel = Panel::builder(&frame).build();
 		let sizer = BoxSizer::builder(Orientation::Vertical).build();
 		let plain_label = StaticText::builder(&panel).with_label("Ordinary text box:").build();
@@ -49,6 +54,10 @@ fn main() {
 		let line_label = StaticText::builder(&panel).with_label("&One line:").build();
 		let line = TextBox::single_line(&panel, "One line");
 		line.set_value("Anohter mistake");
+		let word_label = StaticText::builder(&panel).with_label("&Hebrew word:").build();
+		let word = TextBox::single_line(&panel, "Hebrew word");
+		word.set_value(POINTED);
+		word.set_code_point_navigation(true);
 		let close = Button::builder(&panel).with_label("Close").build();
 		sizer.add(&plain_label, 0, SizerFlag::All, 8);
 		sizer.add(&plain, 1, SizerFlag::Expand | SizerFlag::All, 8);
@@ -57,6 +66,8 @@ fn main() {
 		sizer.add(&suggestions, 0, SizerFlag::Expand | SizerFlag::All, 8);
 		sizer.add(&line_label, 0, SizerFlag::All, 8);
 		sizer.add(&line.panel(), 0, SizerFlag::Expand | SizerFlag::All, 8);
+		sizer.add(&word_label, 0, SizerFlag::All, 8);
+		sizer.add(&word.panel(), 0, SizerFlag::Expand | SizerFlag::All, 8);
 		sizer.add(&close, 0, SizerFlag::All, 8);
 		panel.set_sizer(sizer, true);
 		let people = [("jane@example.social", "Jane Doe"), ("jamal@example.social", "Jamal"), ("quinn", "Quinn")];
