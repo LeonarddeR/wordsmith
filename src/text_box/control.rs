@@ -373,6 +373,11 @@ unsafe extern "system" fn combo_proc(combo: HWND, msg: u32, w: WPARAM, l: LPARAM
 	let result = unsafe { DefSubclassProc(combo, msg, w, l) };
 	match msg {
 		WM_SETFOCUS => {
+			// All selected, as a combo box does with a text field of its own.
+			with_caret_away(edit, || {
+				native(edit, EM_SETSEL, 0, -1);
+				refresh(edit, false);
+			});
 			let _ = unsafe { SetFocus(Some(edit)) };
 		}
 		WM_SIZE => fit(combo, edit),

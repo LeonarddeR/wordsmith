@@ -607,6 +607,10 @@ fn run() -> Result<bool> {
 		PostMessageW(Some(field), WM_CHAR, WPARAM(usize::from(b'a')), LPARAM(1))?;
 		sleep(Duration::from_millis(60));
 		check("typed text is no item", word()? == "a" && chosen() == -1, format!("{:?}, item {}", word()?, chosen()));
+		SendMessageW(GetParent(edit)?, WM_SETFOCUS, None, None);
+		SendMessageW(combo, WM_SETFOCUS, None, None);
+		let (back, all) = (focused(thread) == field, selected()?);
+		check("focus selects the text", back && all == "a", format!("focus {back}, selected {all:?}"));
 
 		let hook = SetWinEventHook(
 			EVENT_OBJECT_SHOW,
