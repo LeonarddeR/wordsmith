@@ -48,7 +48,7 @@ use crate::text_pos;
 /// and once it has been destroyed they do nothing.
 #[derive(Clone, Copy)]
 pub struct TextBox {
-	panel: Panel,
+	panel: Option<Panel>,
 	control: control::Control,
 }
 
@@ -72,15 +72,30 @@ impl TextBox {
 	pub fn single_line(parent: &dyn WxWidget, label: &str) -> Self {
 		let text_box = Self::create(parent, label, false);
 		// Only wxWidgets knows how high that is, so it's asked by way of a real one.
-		let ordinary = TextCtrl::builder(&text_box.panel).build();
-		text_box.panel.set_min_size(Size::new(-1, ordinary.get_best_size().height));
+		let ordinary = TextCtrl::builder(&text_box.panel()).build();
+		text_box.panel().set_min_size(Size::new(-1, ordinary.get_best_size().height));
 		ordinary.destroy();
 		text_box
 	}
 
+	/// Creates an empty box as the text field of `combo`, which must have the style
+	/// [`ComboBoxStyle::ReadOnly`], so that it has none of its own. Screen readers call it what they
+	/// call the combo box.
+	///
+	/// The list stays that of the combo box, and works as usual. Choosing an item makes it the text,
+	/// and any other change to the text leaves no item chosen.
+	///
+	/// # Panics
+	///
+	/// If Windows can't create the control.
+	#[must_use]
+	pub fn in_combo_box(combo: &ComboBox) -> Self {
+		Self { panel: None, control: control::Control::in_combo_box(combo.get_handle()) }
+	}
+
 	fn create(parent: &dyn WxWidget, label: &str, multiline: bool) -> Self {
 		let panel = Panel::builder(parent).build();
-		Self { panel, control: control::Control::new(panel.get_handle(), label, multiline) }
+		Self { panel: Some(panel), control: control::Control::new(panel.get_handle(), label, multiline) }
 	}
 
 	/// Sets whether the caret stops at every code point, such as each vowel point in Hebrew, and
@@ -92,9 +107,13 @@ impl TextBox {
 
 	/// What to add to a sizer. The box fills it, and showing, enabling or focusing it does the same
 	/// to the box.
+	///
+	/// # Panics
+	///
+	/// If the box is in a combo box, which is then what to add.
 	#[must_use]
 	pub const fn panel(&self) -> Panel {
-		self.panel
+		self.panel.expect("a text box in a combo box has no panel")
 	}
 
 	/// The text, with "\n" between lines.

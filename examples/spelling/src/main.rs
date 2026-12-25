@@ -1,5 +1,5 @@
 //! An ordinary text box, one that checks spelling and completes @mentions and #hashtags, one that is read by code
-//! point, and a button to test Tab with.
+//! point, one in a combo box, and a button to test Tab with.
 
 use std::rc::Rc;
 
@@ -34,10 +34,14 @@ const SAMPLE: &str = "This sentense has two mistaks.\nThis line is fine.\nThe la
 /// The Hebrew word for house: bet, dagesh, patah, yod, hiriq, tav.
 const POINTED: &str = "\u{5D1}\u{5BC}\u{5B7}\u{5D9}\u{5B4}\u{5EA}";
 
+/// The Hebrew words for house, book and peace.
+const WORDS: [&str; 3] =
+	[POINTED, "\u{5E1}\u{5B5}\u{5E4}\u{5B6}\u{5E8}", "\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD}"];
+
 fn main() {
 	let _ = wxdragon::main(|_| {
 		configure(Settings { skip: |token| is_link_or_tag(token) || !token.is_ascii(), ..Settings::default() });
-		let frame = Frame::builder().with_title("Spelling example").with_size(Size::new(520, 480)).build();
+		let frame = Frame::builder().with_title("Spelling example").with_size(Size::new(520, 540)).build();
 		let panel = Panel::builder(&frame).build();
 		let sizer = BoxSizer::builder(Orientation::Vertical).build();
 		let plain_label = StaticText::builder(&panel).with_label("Ordinary text box:").build();
@@ -58,6 +62,10 @@ fn main() {
 		let word = TextBox::single_line(&panel, "Hebrew word");
 		word.set_value(POINTED);
 		word.set_code_points(true);
+		let combo_label = StaticText::builder(&panel).with_label("Words to &pick:").build();
+		let combo = ComboBox::builder(&panel).with_style(ComboBoxStyle::ReadOnly).build();
+		combo.append_items(&WORDS);
+		TextBox::in_combo_box(&combo).set_code_points(true);
 		let close = Button::builder(&panel).with_label("Close").build();
 		sizer.add(&plain_label, 0, SizerFlag::All, 8);
 		sizer.add(&plain, 1, SizerFlag::Expand | SizerFlag::All, 8);
@@ -68,6 +76,8 @@ fn main() {
 		sizer.add(&line.panel(), 0, SizerFlag::Expand | SizerFlag::All, 8);
 		sizer.add(&word_label, 0, SizerFlag::All, 8);
 		sizer.add(&word.panel(), 0, SizerFlag::Expand | SizerFlag::All, 8);
+		sizer.add(&combo_label, 0, SizerFlag::All, 8);
+		sizer.add(&combo, 0, SizerFlag::Expand | SizerFlag::All, 8);
 		sizer.add(&close, 0, SizerFlag::All, 8);
 		panel.set_sizer(sizer, true);
 		let people = [("jane@example.social", "Jane Doe"), ("jamal@example.social", "Jamal"), ("quinn", "Quinn")];
