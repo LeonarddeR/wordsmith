@@ -52,11 +52,8 @@ use windows::{
 	core::{HSTRING, PCWSTR, w},
 };
 
-use super::{
-	checker::{self, Mistake},
-	menu,
-	text::{self, Run},
-};
+use super::text::{self, Mistake, Run};
+use crate::spelling::{checker, menu};
 
 const CLASS: PCWSTR = w!("WordsmithEdit");
 /// Says that a screen reader asked for something, from UI Automation's threads to the window's.

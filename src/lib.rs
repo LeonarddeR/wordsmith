@@ -9,5 +9,7 @@
 pub mod completion;
 #[cfg(all(windows, feature = "spelling"))]
 pub mod spelling;
+#[cfg(all(windows, feature = "spelling"))]
+pub mod text_box;
 #[cfg(any(feature = "completion", all(windows, feature = "spelling")))]
 mod text_pos;

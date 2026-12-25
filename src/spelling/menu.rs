@@ -16,9 +16,10 @@ use windows::{
 	core::{HSTRING, PCWSTR},
 };
 
-use super::{
-	checker::{self, Mistake},
+use super::checker;
+use crate::text_box::{
 	control::{caret_bottom, check_all_again, mistake_at, read_selection, read_text, replace, send},
+	text::Mistake,
 };
 
 /// What a menu item does.

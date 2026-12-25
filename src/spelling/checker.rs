@@ -14,20 +14,11 @@ use windows::{
 };
 
 use super::Settings;
+use crate::text_box::text::Mistake;
 
 /// Longer texts aren't checked, since that happens on every change.
 const MAX_CHECKED: usize = 20_000;
 const MAX_SUGGESTIONS: usize = 7;
-
-/// Something wrong with a stretch of text, in UTF-16 units.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mistake {
-	pub range: Range<usize>,
-	/// The word is right, but is there twice in a row.
-	pub repeated: bool,
-	/// What the checker would put there without asking.
-	pub replacement: Option<String>,
-}
 
 thread_local! {
 	static SETTINGS: RefCell<Settings> = RefCell::new(Settings::default());

@@ -1,6 +1,6 @@
 //! Describes the text of a box to screen readers, as an `AccessKit` tree.
 
-use std::{ffi::c_void, mem};
+use std::{ffi::c_void, mem, ops::Range};
 
 use accesskit::{
 	Action, Node, NodeId, Rect, Role, TextDirection, TextPosition, TextSelection, TreeId, TreeInfo, TreeUpdate,
@@ -15,11 +15,21 @@ use windows::Win32::{
 	},
 };
 
-use super::{checker::Mistake, control::send};
+use super::control::send;
 
 const ROOT: NodeId = NodeId(0);
 /// `AccessKit` stores word starts as `u8`, so a run can't be longer.
 const MAX_RUN: usize = 256;
+
+/// Something wrong with a stretch of text, in UTF-16 units.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mistake {
+	pub range: Range<usize>,
+	/// The word is right, but is there twice in a row.
+	pub repeated: bool,
+	/// What the checker would put there without asking.
+	pub replacement: Option<String>,
+}
 
 /// A character as the user moves over it. Offsets are in UTF-16 units, `bytes` in UTF-8.
 #[derive(Clone, Debug)]
