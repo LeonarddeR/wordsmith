@@ -28,7 +28,7 @@ It uses Windows' own spell checker and dictionary. To try it: `cargo run --manif
 
 On Windows, with the `code-points` feature: a text box where the caret can stop at every code point.
 
-Windows moves over a letter and the marks on it in one step. In scripts such as Hebrew and Arabic, that leaves no way to hear which vowel points a word has, or to correct one of them. After `set_code_points(true)`:
+Windows moves over a letter and the marks on it in one step. In scripts such as Hebrew and Arabic, that leaves no way to hear which vowel points a word has, or to correct one of them. After `set_code_point_navigation(true)`:
 
 - Left and Right stop at each mark, and screen readers read it by itself.
 - Shift with those keys selects a single mark, and Delete removes it.

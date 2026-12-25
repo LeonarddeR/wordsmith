@@ -264,8 +264,8 @@ impl Control {
 
 	/// Sets whether the caret stops at every code point.
 	#[cfg(feature = "code-points")]
-	pub fn set_code_points(self, code_points: bool) {
-		with_state(self.0, |s| s.code_points = code_points);
+	pub fn set_code_point_navigation(self, enabled: bool) {
+		with_state(self.0, |s| s.code_points = enabled);
 		refresh(self.0, true);
 	}
 

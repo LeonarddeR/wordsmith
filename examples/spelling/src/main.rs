@@ -61,13 +61,13 @@ fn main() {
 		let word_label = StaticText::builder(&panel).with_label("&Hebrew word:").build();
 		let word = TextBox::single_line(&panel, "Hebrew word");
 		word.set_value(POINTED);
-		word.set_code_points(true);
+		word.set_code_point_navigation(true);
 		// The letter bet for a b, as on a Hebrew keyboard that goes by sound.
 		word.on_char(|typed| (typed == 'b').then(|| "\u{5D1}".into()));
 		let combo_label = StaticText::builder(&panel).with_label("Words to &pick:").build();
 		let combo = ComboBox::builder(&panel).with_style(ComboBoxStyle::ReadOnly).build();
 		combo.append_items(&WORDS);
-		TextBox::in_combo_box(&combo).set_code_points(true);
+		TextBox::in_combo_box(&combo).set_code_point_navigation(true);
 		let close = Button::builder(&panel).with_label("Close").build();
 		sizer.add(&plain_label, 0, SizerFlag::All, 8);
 		sizer.add(&plain, 1, SizerFlag::Expand | SizerFlag::All, 8);
