@@ -34,6 +34,8 @@ Windows moves over a letter and the marks on it in one step. In scripts such as 
 - Shift with those keys selects a single mark, and Delete removes it.
 - A line break stays one step.
 
+It can also be the text field of a combo box, with `TextBox::in_combo_box`. The combo box keeps its own list and keys, and is still announced as one.
+
 It's the same text box that checks spelling, and works with or without the `spelling` feature. The example above has one of these too.
 
 ## License

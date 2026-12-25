@@ -26,10 +26,10 @@ use windows::{
 		},
 		UI::{
 			Accessibility::*,
-			Controls::{EM_GETSEL, EM_POSFROMCHAR, EM_SETSEL},
+			Controls::{COMBOBOXINFO, EM_GETSEL, EM_POSFROMCHAR, EM_SETSEL, GetComboBoxInfo},
 			Input::KeyboardAndMouse::{
-				SetKeyboardState, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F10, VK_HOME, VK_LEFT, VK_RETURN,
-				VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
+				SetKeyboardState, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F4, VK_F10, VK_HOME, VK_LEFT,
+				VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
 			},
 			WindowsAndMessaging::*,
 		},
@@ -549,8 +549,109 @@ fn run() -> Result<bool> {
 		check("plain letters as in the native control", moves[0] == moves[1], format!("{moves:?}"));
 		SendMessageW(GetParent(edit)?, WM_SETFOCUS, None, None);
 
+		// The box in a combo box, by way of its label's Alt+P.
+		PostMessageW(Some(edit), WM_SYSCHAR, WPARAM(usize::from(b'p')), LPARAM(1 << 29))?;
+		sleep(Duration::from_millis(200));
+		let combo = FindWindowExW(Some(GetParent(GetParent(edit)?)?), None, w!("ComboBox"), None)?;
+		let field = find_edit(combo).expect("the combo box has no text box");
+		check("combo box gives its focus", focused(thread) == field, String::new());
+		let element = uia.ElementFromHandle(field)?;
+		let parent = uia.RawViewWalker()?.GetParentElement(&element)?;
+		let (name, kind) = (parent.CurrentName()?.to_string(), parent.CurrentControlType()?);
+		let own_name = element.CurrentName()?.to_string();
+		check(
+			"text box is in the combo box",
+			kind == UIA_ComboBoxControlTypeId && name == "Words to pick:" && own_name.is_empty(),
+			format!("{name:?}, type {}, own name {own_name:?}", kind.0),
+		);
+		let (mut inner, mut outer) = (RECT::default(), RECT::default());
+		GetWindowRect(field, &mut inner)?;
+		GetWindowRect(combo, &mut outer)?;
+		let fits = inner.left > outer.left && inner.top > outer.top && inner.right < outer.right - 10;
+		check("text box fits", fits && inner.bottom < outer.bottom, format!("{inner:?} in {outer:?}"));
+
+		let pattern: IUIAutomationTextPattern = element.GetCurrentPatternAs(UIA_TextPatternId)?;
+		let word = || Ok::<_, windows::core::Error>(pattern.DocumentRange()?.GetText(-1)?.to_string());
+		let selected =
+			|| Ok::<_, windows::core::Error>(pattern.GetSelection()?.GetElement(0)?.GetText(-1)?.to_string());
+		let chosen = || SendMessageW(combo, CB_GETCURSEL, None, None).0;
+		let open = || SendMessageW(combo, CB_GETDROPPEDSTATE, None, None).0 != 0;
+		let alt_down = || {
+			PostMessageW(Some(field), WM_SYSKEYDOWN, WPARAM(VK_DOWN.0.into()), LPARAM(0x2000_0001)).unwrap();
+			sleep(Duration::from_millis(300));
+		};
+		let (first, second) = (pointed.as_str(), "\u{5E1}\u{5B5}\u{5E4}\u{5B6}\u{5E8}");
+
+		press(field, VK_DOWN.0, false);
+		let (now, all) = (word()?, selected()?);
+		check("Down chooses the first item", now == first && all == first, format!("{now:?}, selected {all:?}"));
+		press(field, VK_DOWN.0, false);
+		check("Down again", word()? == second && chosen() == 1, format!("{:?}, item {}", word()?, chosen()));
+		press(field, VK_UP.0, false);
+		check("Up", word()? == first && chosen() == 0, format!("{:?}, item {}", word()?, chosen()));
+		PostMessageW(Some(field), WM_CHAR, WPARAM(usize::from(b'a')), LPARAM(1))?;
+		sleep(Duration::from_millis(60));
+		check("typed text is no item", word()? == "a" && chosen() == -1, format!("{:?}, item {}", word()?, chosen()));
+
+		let hook = SetWinEventHook(
+			EVENT_OBJECT_SHOW,
+			EVENT_OBJECT_LOCATIONCHANGE,
+			None,
+			Some(on_win_event),
+			app.0.id(),
+			0,
+			WINEVENT_OUTOFCONTEXT,
+		);
+		for (what, vk, times) in [("Down", VK_DOWN.0, 3), ("Up", VK_UP.0, 2)] {
+			let (stale, silent, events) = stale_reads(&pattern, field, vk, times)?;
+			let detail = format!("{stale} of {times} out of date, {silent} without an event, last events {events:x?}");
+			check(&format!("combo box reads on caret events, {what}"), stale == 0 && silent == 0, detail);
+		}
+		let _ = UnhookWinEvent(hook);
+
+		SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(1)), None);
+		check(
+			"item chosen by the app",
+			word()? == second && chosen() == 1,
+			format!("{:?}, item {}", word()?, chosen()),
+		);
+
+		alt_down();
+		let (opened, kept) = (open(), focused(thread) == field);
+		press(field, VK_ESCAPE.0, false);
+		check("Alt+Down, then Escape", opened && kept && !open(), format!("opened {opened}, focus kept {kept}"));
+		set(field, "");
+		press(field, VK_F4.0, false);
+		let opened = open();
+		press(field, VK_DOWN.0, false);
+		press(field, VK_RETURN.0, false);
+		let (now, closed) = (word()?, !open());
+		let right = opened && closed && now == first;
+		check("F4, Down and Enter", right, format!("opened {opened}, closed {closed}, {now:?}"));
+		// A click on the arrow, then one on the second item.
+		let arrow = LPARAM((8 << 16) | (outer.right - outer.left - 8) as isize);
+		PostMessageW(Some(combo), WM_LBUTTONDOWN, WPARAM(1), arrow)?;
+		PostMessageW(Some(combo), WM_LBUTTONUP, WPARAM(0), arrow)?;
+		sleep(Duration::from_millis(300));
+		let opened = open();
+		let mut info = COMBOBOXINFO { cbSize: size_of::<COMBOBOXINFO>() as u32, ..Default::default() };
+		GetComboBoxInfo(combo, &mut info)?;
+		let height = SendMessageW(info.hwndList, LB_GETITEMHEIGHT, None, None).0;
+		let at = LPARAM(((height * 3 / 2) << 16) | 5);
+		PostMessageW(Some(info.hwndList), WM_LBUTTONDOWN, WPARAM(1), at)?;
+		PostMessageW(Some(info.hwndList), WM_LBUTTONUP, WPARAM(0), at)?;
+		sleep(Duration::from_millis(300));
+		let (now, kept) = (word()?, focused(thread) == field);
+		let right = opened && !open() && kept && now == second;
+		check("mouse in the list", right, format!("opened {opened}, focus kept {kept}, {now:?}"));
+		alt_down();
+		let opened = open();
+		SendMessageW(GetParent(edit)?, WM_SETFOCUS, None, None);
+		sleep(Duration::from_millis(100));
+		check("leaving closes the list", opened && !open() && focused(thread) == edit, format!("opened {opened}"));
+
 		let mut visited = Vec::new();
-		for _ in 0..5 {
+		for _ in 0..6 {
 			let from = focused(thread);
 			SetKeyboardState(&[0; 256])?;
 			PostMessageW(Some(from), WM_KEYDOWN, WPARAM(VK_TAB.0.into()), LPARAM(1)).unwrap();
@@ -559,11 +660,8 @@ fn run() -> Result<bool> {
 			let n = GetClassNameW(focused(thread), &mut class) as usize;
 			visited.push(String::from_utf16_lossy(&class[..n]));
 		}
-		check(
-			"Tab cycle",
-			visited == ["WordsmithEdit", "WordsmithEdit", "Button", "Edit", "WordsmithEdit"],
-			format!("{visited:?}"),
-		);
+		let boxes = "WordsmithEdit";
+		check("Tab cycle", visited == [boxes, boxes, boxes, "Button", "Edit", boxes], format!("{visited:?}"));
 		let now = SendMessageW(edit, WM_GETTEXTLENGTH, None, None).0 as usize;
 		check("Tab typed nothing", now == text()?.encode_utf16().count(), format!("{now}"));
 	}
