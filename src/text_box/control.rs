@@ -15,6 +15,8 @@ use std::{
 
 use accesskit::{Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use accesskit_windows::Adapter;
+#[cfg(feature = "spelling")]
+use windows::Win32::UI::WindowsAndMessaging::WM_CONTEXTMENU;
 use windows::{
 	Win32::{
 		Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -29,8 +31,8 @@ use windows::{
 				EM_SCROLLCARET, EM_SETLIMITTEXT, EM_SETSEL,
 			},
 			Input::KeyboardAndMouse::{
-				EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_CONTROL, VK_DELETE, VK_DOWN,
-				VK_MENU, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB,
+				EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DELETE,
+				VK_DOWN, VK_LEFT, VK_MENU, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB,
 			},
 			Shell::{DefSubclassProc, SetWindowSubclass},
 			WindowsAndMessaging::{
@@ -40,12 +42,11 @@ use windows::{
 				GetWindowTextW, HWND_MESSAGE, IsDialogMessageW, MSG, MoveWindow, NONCLIENTMETRICSW, PostMessageW,
 				RegisterClassExW, SPI_GETNONCLIENTMETRICS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
 				SetCaretPos, SetWindowTextW, ShowCaret, SystemParametersInfoW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-				WM_CHAR, WM_CLEAR, WM_COMMAND, WM_CONTEXTMENU, WM_CUT, WM_ENABLE, WM_ENTERMENULOOP, WM_EXITMENULOOP,
-				WM_GETDLGCODE, WM_GETOBJECT, WM_HSCROLL, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-				WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-				WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_PASTE, WM_SETFOCUS, WM_SETFONT, WM_SETTEXT, WM_SIZE,
-				WM_SYSCHAR, WM_UNDO, WM_VSCROLL, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_EX_CLIENTEDGE, WS_TABSTOP,
-				WS_VISIBLE, WS_VSCROLL,
+				WM_CHAR, WM_CLEAR, WM_COMMAND, WM_CUT, WM_ENABLE, WM_ENTERMENULOOP, WM_EXITMENULOOP, WM_GETDLGCODE,
+				WM_GETOBJECT, WM_HSCROLL, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
+				WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+				WM_NCDESTROY, WM_PAINT, WM_PASTE, WM_SETFOCUS, WM_SETFONT, WM_SETTEXT, WM_SIZE, WM_SYSCHAR, WM_UNDO,
+				WM_VSCROLL, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 			},
 		},
 	},
@@ -53,7 +54,8 @@ use windows::{
 };
 
 use super::text::{self, Mistake, Run};
-use crate::spelling::{checker, menu};
+#[cfg(feature = "spelling")]
+use crate::spelling::{checker::check, menu};
 
 const CLASS: PCWSTR = w!("WordsmithEdit");
 /// Says that a screen reader asked for something, from UI Automation's threads to the window's.
@@ -87,6 +89,8 @@ struct State {
 	/// The font made for the box, to be deleted with it.
 	font: HFONT,
 	multiline: bool,
+	/// Whether the caret stops at every code point.
+	code_points: bool,
 	/// What the app does when the text changes.
 	changed: Option<Rc<dyn Fn()>>,
 	/// What it does on Enter, and whether that was all the key was for.
@@ -197,6 +201,7 @@ impl Control {
 				label: label.to_string(),
 				font,
 				multiline,
+				code_points: false,
 				changed: None,
 				enter: None,
 				quiet: false,
@@ -217,6 +222,13 @@ impl Control {
 	/// Whether the box is still there. A handle can be reused by another window, so the state counts.
 	fn is_open(self) -> bool {
 		with_state(self.0, |_| ()).is_some()
+	}
+
+	/// Sets whether the caret stops at every code point.
+	#[cfg(feature = "code-points")]
+	pub fn set_code_point_navigation(self, enabled: bool) {
+		with_state(self.0, |s| s.code_points = enabled);
+		refresh(self.0, true);
 	}
 
 	pub fn text(self) -> Vec<u16> {
@@ -279,6 +291,7 @@ impl Control {
 }
 
 /// Checks every box again, after the settings or the dictionary changed.
+#[cfg(feature = "spelling")]
 pub fn check_all_again() {
 	let open: Vec<isize> = STATES.with(|s| s.borrow().keys().copied().collect());
 	for hwnd in open {
@@ -327,7 +340,7 @@ fn enter_used(hwnd: HWND) -> bool {
 }
 
 unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-	let native = || unsafe { CallWindowProcW(native_proc(), hwnd, msg, w, l) };
+	let native = || LRESULT(native(hwnd, msg, w.0, l.0));
 	match msg {
 		WM_GETOBJECT => {
 			let answer = with_state(hwnd, |s| {
@@ -351,6 +364,7 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 			LRESULT(0)
 		}
 		// Shift+F10, the Applications key and right-clicks all end up here.
+		#[cfg(feature = "spelling")]
 		WM_CONTEXTMENU => {
 			// Both -1 from the keyboard.
 			let at =
@@ -425,7 +439,7 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 				return native();
 			}
 			let handle = || {
-				let result = native();
+				let result = if msg == WM_KEYDOWN && step(hwnd, w, l) { LRESULT(0) } else { native() };
 				refresh(hwnd, false);
 				// The control draws some changes at once, over the lines under words.
 				if !matches!(msg, WM_MOUSEMOVE | WM_KEYUP) {
@@ -438,6 +452,63 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 	}
 }
 
+/// Has the native control handle a message, without looking at what that changed.
+fn native(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
+	unsafe { CallWindowProcW(native_proc(), hwnd, msg, WPARAM(w), LPARAM(l)) }.0
+}
+
+/// Moves, selects or deletes by code point, if this box does so and the key is for that. Returns
+/// whether it did.
+fn step(hwnd: HWND, w: WPARAM, l: LPARAM) -> bool {
+	let seen = with_state(hwnd, |s| s.code_points.then(|| (s.seen.text.clone(), s.seen.selection)));
+	let Some((text, (anchor, caret))) = seen.flatten() else { return false };
+	let held = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0.into()) } < 0;
+	let (shift, control) = (held(VK_SHIFT), held(VK_CONTROL));
+	match VIRTUAL_KEY(w.0 as u16) {
+		key @ (VK_LEFT | VK_RIGHT) if !control => {
+			let to = match (key == VK_LEFT, shift || anchor == caret) {
+				(true, true) => text::step_back(&text, caret),
+				(false, true) => text::step_forward(&text, caret),
+				(true, false) => anchor.min(caret),
+				(false, false) => anchor.max(caret),
+			};
+			select(hwnd, if shift { anchor } else { to }, to);
+		}
+		VK_DELETE if !control && !shift && anchor == caret => {
+			let end = text::step_forward(&text, caret);
+			if end > caret {
+				native(hwnd, EM_SETSEL, caret, end as isize);
+				native(hwnd, EM_REPLACESEL, 1, w!("").as_ptr() as isize);
+			}
+		}
+		// The native control would move the wrong end of a selection that was made backwards here.
+		// Given the caret alone, it shows where the key leads.
+		key if shift && caret < anchor && (VK_PRIOR.0..=VK_DOWN.0).contains(&key.0) => {
+			native(hwnd, EM_SETSEL, caret, caret as isize);
+			native(hwnd, WM_KEYDOWN, w.0, l.0);
+			let (start, end) = read_selection(hwnd);
+			select(hwnd, anchor, if start == caret { end } else { start });
+		}
+		_ => return false,
+	}
+	true
+}
+
+/// Selects from `anchor` to `caret`, with the caret drawn there and in view. By itself, the native
+/// control would draw it at the end.
+fn select(hwnd: HWND, anchor: usize, caret: usize) {
+	native(hwnd, EM_SETSEL, caret, caret as isize);
+	native(hwnd, EM_SCROLLCARET, 0, 0);
+	if anchor != caret {
+		let mut at = POINT::default();
+		unsafe {
+			let _ = GetCaretPos(&raw mut at);
+			native(hwnd, EM_SETSEL, anchor, caret as isize);
+			let _ = SetCaretPos(at.x, at.y);
+		}
+	}
+}
+
 /// The window that has the thread's caret, and where the caret is in it.
 fn caret() -> (HWND, RECT) {
 	let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
@@ -446,6 +517,7 @@ fn caret() -> (HWND, RECT) {
 }
 
 /// The point just under the caret, or the top left corner if the caret is out of view.
+#[cfg(feature = "spelling")]
 pub fn caret_bottom(hwnd: HWND) -> POINT {
 	let mut inside = RECT::default();
 	let _ = unsafe { GetClientRect(hwnd, &raw mut inside) };
@@ -576,6 +648,13 @@ const fn orient(start: usize, end: usize, old_anchor: usize) -> (usize, usize) {
 	if old_anchor == end { (end, start) } else { (start, end) }
 }
 
+/// Without the spell checker, nothing is wrong.
+#[cfg(not(feature = "spelling"))]
+#[allow(clippy::unnecessary_wraps, reason = "the spell checker can fail")]
+const fn check(_: &[u16]) -> Option<Vec<Mistake>> {
+	Some(Vec::new())
+}
+
 /// Copies whatever changed in the control into the accessibility tree. With `again`, the spelling
 /// is checked even if the text is the same.
 fn refresh(hwnd: HWND, again: bool) {
@@ -586,7 +665,7 @@ fn refresh(hwnd: HWND, again: bool) {
 	if text_changed || again {
 		// The checker can pump messages, so the text may have changed again by the time it's done.
 		loop {
-			let found = checker::check(&text);
+			let found = check(&text);
 			// Only one more try, so that a broken checker isn't asked forever.
 			if found.is_none() && !again {
 				let _ = unsafe { PostMessageW(Some(hwnd), WM_CHECK, WPARAM(0), LPARAM(0)) };
@@ -615,12 +694,12 @@ fn refresh(hwnd: HWND, again: bool) {
 		return;
 	}
 	let moved = new.selection != old.selection;
-	let Some((label, multiline, mistakes, typing)) = with_state(hwnd, |s| {
+	let Some((label, multiline, code_points, mistakes, typing)) = with_state(hwnd, |s| {
 		if let Some(mistakes) = mistakes {
 			s.mistakes = mistakes;
 		}
 		s.typing = text_changed || (s.typing && !moved);
-		(s.label.clone(), s.multiline, s.mistakes.clone(), s.typing)
+		(s.label.clone(), s.multiline, s.code_points, s.mistakes.clone(), s.typing)
 	}) else {
 		return;
 	};
@@ -628,7 +707,7 @@ fn refresh(hwnd: HWND, again: bool) {
 	let (anchor, caret) = new.selection;
 	let unfinished = (typing && anchor == caret).then_some(caret);
 	let shown: Vec<_> = mistakes.into_iter().filter(|m| Some(m.range.end) != unfinished).collect();
-	let mut runs = text::build_runs(&new.text, &new.lines, &shown);
+	let mut runs = text::build_runs(&new.text, &new.lines, &shown, code_points);
 	let about = text::About {
 		label: &label,
 		multiline,
@@ -693,6 +772,7 @@ fn underline(hwnd: HWND) {
 }
 
 /// The mistake at an offset into the text, or that ends there, and the word it's about.
+#[cfg(feature = "spelling")]
 pub fn mistake_at(hwnd: HWND, at: usize) -> Option<(Mistake, String)> {
 	with_state(hwnd, |s| {
 		let find = |inclusive: bool| {

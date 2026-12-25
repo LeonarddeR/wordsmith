@@ -1,7 +1,28 @@
-//! The native text box under another name, which screen readers read through UI Automation.
+//! A text box that decides for itself what screen readers read, through UI Automation.
 //!
-//! Windows only. This isn't a [`TextCtrl`](wxdragon::prelude::TextCtrl): NVDA doesn't use UI
-//! Automation for the ordinary edit control. Editing is left to the native control.
+//! With the `code-points` feature, it can stop at every code point. Windows moves over a letter and
+//! the marks on it in one step, so in scripts such as Hebrew and Arabic there's no way to hear which
+//! vowel points a word has, or to correct one. With [`TextBox::set_code_point_navigation`], the
+//! arrow keys stop at each mark, Shift selects and Delete removes it by itself, and screen readers
+//! read it.
+//!
+//! With the `spelling` feature, it marks mistakes. See the `spelling` module.
+//!
+//! Windows only. This isn't a [`TextCtrl`]: NVDA doesn't use UI
+//! Automation for the ordinary edit control. So the native control is used under another name, with
+//! editing left to it.
+//!
+//! ```no_run
+//! # #[cfg(feature = "code-points")] {
+//! # use wxdragon::prelude::*;
+//! # use wordsmith::text_box::TextBox;
+//! # fn build(parent: &Panel, sizer: BoxSizer) {
+//! let word = TextBox::single_line(parent, "Word");
+//! word.set_code_point_navigation(true);
+//! sizer.add(&word.panel(), 0, SizerFlag::Expand | SizerFlag::All, 8);
+//! # }
+//! # }
+//! ```
 
 // Win32 packs coordinates and indices into message words and takes raw pointers, so these would
 // only flag the calls themselves.
@@ -24,8 +45,8 @@ use wxdragon::prelude::*;
 use crate::completion::Field;
 use crate::text_pos;
 
-/// A text box that checks spelling. Copies refer to the same box, and once it has been
-/// destroyed they do nothing.
+/// A text box, which checks spelling if the `spelling` feature is on. Copies refer to the same box,
+/// and once it has been destroyed they do nothing.
 #[derive(Clone, Copy)]
 pub struct TextBox {
 	panel: Panel,
@@ -61,6 +82,13 @@ impl TextBox {
 	fn create(parent: &dyn WxWidget, label: &str, multiline: bool) -> Self {
 		let panel = Panel::builder(parent).build();
 		Self { panel, control: control::Control::new(panel.get_handle(), label, multiline) }
+	}
+
+	/// Sets whether the caret stops at every code point, such as each vowel point in Hebrew, and
+	/// screen readers read them one by one. It doesn't at first.
+	#[cfg(feature = "code-points")]
+	pub fn set_code_point_navigation(&self, enabled: bool) {
+		self.control.set_code_point_navigation(enabled);
 	}
 
 	/// What to add to a sizer. The box fills it, and showing, enabling or focusing it does the same
