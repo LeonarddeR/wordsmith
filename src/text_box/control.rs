@@ -100,6 +100,8 @@ struct State {
 	choosing: bool,
 	/// What the app does when the text changes.
 	changed: Option<Rc<dyn Fn()>>,
+	/// What it makes of a typed character.
+	typed: Option<Rc<dyn Fn(char) -> Option<String>>>,
 	/// What it does on Enter, and whether that was all the key was for.
 	enter: Option<Rc<dyn Fn() -> bool>>,
 	/// Set while the text is changed without telling the app.
@@ -239,6 +241,7 @@ impl Control {
 				combo: None,
 				choosing: false,
 				changed: None,
+				typed: None,
 				enter: None,
 				quiet: false,
 				drop_enter: false,
@@ -301,6 +304,11 @@ impl Control {
 	pub fn on_text_changed(self, changed: impl Fn() + 'static) {
 		let old = with_state(self.0, |s| s.changed.replace(Rc::new(changed)));
 		// Dropped out here, in case what it holds sends messages as it goes.
+		drop(old);
+	}
+
+	pub fn on_char(self, typed: impl Fn(char) -> Option<String> + 'static) {
+		let old = with_state(self.0, |s| s.typed.replace(Rc::new(typed)));
 		drop(old);
 	}
 
@@ -557,7 +565,8 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 				return native();
 			}
 			let handle = || {
-				let result = if msg == WM_KEYDOWN && step(hwnd, w, l) { LRESULT(0) } else { native() };
+				let done = (msg == WM_KEYDOWN && step(hwnd, w, l)) || (msg == WM_CHAR && enter_typed(hwnd, w));
+				let result = if done { LRESULT(0) } else { native() };
 				refresh(hwnd, false);
 				// The control draws some changes at once, over the lines under words.
 				if !matches!(msg, WM_MOUSEMOVE | WM_KEYUP) {
@@ -573,6 +582,15 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 /// Has the native control handle a message, without looking at what that changed.
 fn native(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
 	unsafe { CallWindowProcW(native_proc(), hwnd, msg, WPARAM(w), LPARAM(l)) }.0
+}
+
+/// Enters what the app makes of a typed character. Returns whether it made anything of it.
+fn enter_typed(hwnd: HWND, w: WPARAM) -> bool {
+	let typed = with_state(hwnd, |s| s.typed.clone()).flatten();
+	let character = char::from_u32(w.0 as u32).filter(|c| !c.is_control());
+	let Some(text) = typed.zip(character).and_then(|(typed, character)| typed(character)) else { return false };
+	native(hwnd, EM_REPLACESEL, 1, HSTRING::from(text).as_ptr() as isize);
+	true
 }
 
 /// Moves, selects or deletes by code point, if this box does so and the key is for that. Returns

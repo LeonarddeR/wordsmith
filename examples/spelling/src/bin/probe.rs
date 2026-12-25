@@ -529,6 +529,21 @@ fn run() -> Result<bool> {
 		}
 		let _ = UnhookWinEvent(hook);
 
+		set(field, "");
+		let type_letter = |letter: u8| {
+			PostMessageW(Some(field), WM_CHAR, WPARAM(letter.into()), LPARAM(1)).unwrap();
+			sleep(Duration::from_millis(60));
+		};
+		type_letter(b'b');
+		let typed = word()?;
+		SendMessageW(field, WM_UNDO, None, None);
+		let undone = word()?;
+		type_letter(b'b');
+		type_letter(b'c');
+		let both = word()?;
+		let right = typed == "\u{5D1}" && undone.is_empty() && both == "\u{5D1}c";
+		check("other text for a typed character", right, format!("{typed:?}, undone {undone:?}, then {both:?}"));
+
 		// In plain letters, everything must go as in the box for one line, which has the native ways.
 		let mut moves = [Vec::new(), Vec::new()];
 		for (target, moves) in [line, field].into_iter().zip(&mut moves) {

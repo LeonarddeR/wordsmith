@@ -34,6 +34,8 @@ Windows moves over a letter and the marks on it in one step. In scripts such as 
 - Shift with those keys selects a single mark, and Delete removes it.
 - Line breaks and characters outside the basic plane, such as emoji, stay whole.
 
+With `on_char`, an app can enter other text for a typed character, such as a Hebrew letter for a Latin one.
+
 It can also be the text field of a combo box, with `TextBox::in_combo_box`. The combo box keeps its own list and keys, and is still announced as one.
 
 It's the same text box that checks spelling, and works with or without the `spelling` feature. The example above has one of these too.

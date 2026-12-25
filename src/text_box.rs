@@ -167,6 +167,14 @@ impl TextBox {
 		self.control.on_text_changed(changed);
 	}
 
+	/// Calls `typed` with each character that is typed here, and enters the text it returns instead,
+	/// if any. Undoing takes that text away again. Replaces any earlier one.
+	///
+	/// Characters outside the basic plane, such as emoji, are entered as they are.
+	pub fn on_char(&self, typed: impl Fn(char) -> Option<String> + 'static) {
+		self.control.on_char(typed);
+	}
+
 	/// Calls `enter` when Enter is pressed here without modifiers. If it returns true, the key does
 	/// nothing else. Replaces any earlier one.
 	///
